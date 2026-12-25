@@ -1,4 +1,4 @@
-package noobplayz.automationwatchdog.alerts;
+package com.noobplayz.automationwatchdog.alerts;
 
 import com.noobplayz.automationwatchdog.AutomationWatchdog;
 import com.noobplayz.automationwatchdog.core.MonitorStatus;
