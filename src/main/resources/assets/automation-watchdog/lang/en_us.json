@@ -1,0 +1,71 @@
+{
+  "key.automation-watchdog.dashboard": "Open WatchDog Dashboard",
+  "category.automation-watchdog": "Automation WatchDog",
+
+  "screen.automation-watchdog.dashboard.title": "Automation WatchDog Dashboard",
+  "screen.automation-watchdog.monitor.title": "Monitor: %s",
+  "screen.automation-watchdog.history.title": "Production History",
+
+  "screen.automation-watchdog.status.ok": "OK",
+  "screen.automation-watchdog.status.warning": "WARNING",
+  "screen.automation-watchdog.status.alert": "ALERT",
+  "screen.automation-watchdog.status.unknown": "UNKNOWN",
+
+  "screen.automation-watchdog.button.refresh": "Refresh",
+  "screen.automation-watchdog.button.history": "History",
+  "screen.automation-watchdog.button.back": "Back",
+  "screen.automation-watchdog.button.close": "Close",
+  "screen.automation-watchdog.button.details": "Details",
+
+  "screen.automation-watchdog.empty": "No monitors configured. Use /watchdog add to create one.",
+  "screen.automation-watchdog.connecting": "Connecting to server…",
+  "screen.automation-watchdog.disconnected": "Disconnected from server.",
+  "screen.automation-watchdog.no_history": "No production history yet.",
+
+  "screen.automation-watchdog.column.name": "Monitor",
+  "screen.automation-watchdog.column.type": "Type",
+  "screen.automation-watchdog.column.status": "Status",
+  "screen.automation-watchdog.column.location": "Location",
+  "screen.automation-watchdog.column.dimension": "Dimension",
+  "screen.automation-watchdog.column.label": "Label",
+
+  "screen.automation-watchdog.detail.name": "Name",
+  "screen.automation-watchdog.detail.type": "Type",
+  "screen.automation-watchdog.detail.status": "Status",
+  "screen.automation-watchdog.detail.target": "Target",
+  "screen.automation-watchdog.detail.dimension": "Dimension",
+  "screen.automation-watchdog.detail.position": "Position",
+  "screen.automation-watchdog.detail.items_per_hour": "Items / hour",
+  "screen.automation-watchdog.detail.fill_percentage": "Fill",
+  "screen.automation-watchdog.detail.item_count": "Item count",
+  "screen.automation-watchdog.detail.stalled_checks": "Stalled checks",
+  "screen.automation-watchdog.detail.furnace_state": "Furnace state",
+  "screen.automation-watchdog.detail.has_input": "Has input",
+  "screen.automation-watchdog.detail.has_fuel": "Has fuel",
+  "screen.automation-watchdog.detail.is_lit": "Lit",
+
+  "screen.automation-watchdog.history.samples": "Samples: %s",
+  "screen.automation-watchdog.history.range": "Range: %s",
+  "screen.automation-watchdog.history.peak": "Peak: %s",
+  "screen.automation-watchdog.history.average": "Average: %s",
+
+  "command.automation-watchdog.added": "Added %s monitor at %s",
+  "command.automation-watchdog.added_with_label": "Added %s monitor at %s (%s)",
+  "command.automation-watchdog.removed": "Removed %s monitor at %s",
+  "command.automation-watchdog.not_found": "No matching target found.",
+  "command.automation-watchdog.no_block_entity": "No block entity at %s",
+  "command.automation-watchdog.invalid_type": "Unknown type '%s'. Use one of %s",
+  "command.automation-watchdog.requires_furnace": "Activity monitors require a furnace-like block.",
+  "command.automation-watchdog.requires_inventory": "Target must expose an inventory.",
+  "command.automation-watchdog.no_targets": "No targets configured.",
+  "command.automation-watchdog.targets_header": "Targets (%s):",
+  "command.automation-watchdog.no_monitors": "No active monitors.",
+  "command.automation-watchdog.target_line": " - %s @ %s,%s,%s [%s]",
+  "command.automation-watchdog.status_line": " - %s: %s",
+
+  "alert.automation-watchdog.prefix": "[WatchDog]",
+  "alert.automation-watchdog.status_changed": "%s is now %s",
+  "alert.automation-watchdog.recovered": "%s recovered",
+
+  "category.automation-watchdog.misc": "Misc"
+}
