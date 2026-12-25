@@ -5,37 +5,43 @@ import com.noobplayz.automationwatchdog.core.MonitorRegistry;
 import com.noobplayz.automationwatchdog.core.MonitorTarget;
 import com.noobplayz.automationwatchdog.data.ProductionHistory;
 import com.noobplayz.automationwatchdog.monitors.*;
-import net.fabricmc.fabric.api.networking.v1.ClientPlayNetworking;
-import net.fabricmc.fabric.api.networking.v1.PayloadTypeRegistry;
+import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.network.PacketByteBuf;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.Identifier;
 
 import java.util.ArrayList;
 import java.util.List;
 
 public final class NetworkHandler {
+    public static final Identifier STATUS_REQUEST_ID =
+            new Identifier("automation-watchdog", "status_request");
+    public static final Identifier STATUS_RESPONSE_ID =
+            new Identifier("automation-watchdog", "status_response");
 
-    /** Register payloads + server-side receiver. Call from ModInitializer. */
+    /** Register server-side receiver. Call from ModInitializer. */
     public static void registerCommon() {
-        PayloadTypeRegistry.playC2S().register(StatusRequestPayload.ID, StatusRequestPayload.CODEC);
-        PayloadTypeRegistry.playS2C().register(StatusResponsePayload.ID, StatusResponsePayload.CODEC);
-
-        ServerPlayNetworking.registerGlobalReceiver(StatusRequestPayload.ID, (payload, context) -> {
-            MinecraftServer server = context.player().getServer();
-            if (server == null) return;
-            server.execute(() -> {
-                StatusResponsePayload response = buildSnapshot(server);
-                ServerPlayNetworking.send(context.player(), response);
-            });
-        });
+        ServerPlayNetworking.registerGlobalReceiver(STATUS_REQUEST_ID,
+                (server, player, handler, buf, responseSender) -> {
+                    server.execute(() -> {
+                        StatusResponsePayload response = buildSnapshot(server);
+                        PacketByteBuf out = PacketByteBufs.create();
+                        response.write(out);
+                        ServerPlayNetworking.send(player, STATUS_RESPONSE_ID, out);
+                    });
+                });
     }
 
     /** Register client-side receiver. Call from ClientModInitializer. */
     public static void registerClient() {
-        ClientPlayNetworking.registerGlobalReceiver(StatusResponsePayload.ID, (payload, context) -> {
-            ClientDataCache.update(payload);
-        });
+        ClientPlayNetworking.registerGlobalReceiver(STATUS_RESPONSE_ID,
+                (client, handler, buf, responseSender) -> {
+                    StatusResponsePayload payload = StatusResponsePayload.read(buf);
+                    client.execute(() -> ClientDataCache.update(payload));
+                });
     }
 
     private static StatusResponsePayload buildSnapshot(MinecraftServer server) {
