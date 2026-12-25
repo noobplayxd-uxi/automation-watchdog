@@ -4,7 +4,7 @@
   "version": "${version}",
   "name": "Automation WatchDog",
   "description": "Monitoring system for Minecraft farms and machines.",
-  "authors": ["YourName"],
+  "authors": ["AralanPlayzYT"],
   "contact": {},
   "license": "MIT",
   "icon": "assets/automation-watchdog/icon.png",
