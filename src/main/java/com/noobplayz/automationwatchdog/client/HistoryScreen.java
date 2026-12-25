@@ -1,8 +1,9 @@
 package com.noobplayz.automationwatchdog.client;
 
-import com.noobplayz.automationwatchdog.net.StatusRequestPayload;
+import com.noobplayz.automationwatchdog.net.NetworkHandler;
 import com.noobplayz.automationwatchdog.net.StatusResponsePayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -23,7 +24,8 @@ public class HistoryScreen extends Screen {
         this.addDrawableChild(ButtonWidget.builder(
                 Text.translatable("screen.automation-watchdog.button.back"),
                 b -> {
-                    ClientPlayNetworking.send(new StatusRequestPayload());
+                    ClientPlayNetworking.send(NetworkHandler.STATUS_REQUEST_ID,
+                            PacketByteBufs.empty());
                     MinecraftClient.getInstance().setScreen(new DashboardScreen());
                 }
         ).dimensions(this.width / 2 - 40, this.height - 30, 80, 20).build());
