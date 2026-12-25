@@ -1,8 +1,9 @@
 package com.noobplayz.automationwatchdog.client;
 
-import com.noobplayz.automationwatchdog.net.StatusRequestPayload;
+import com.noobplayz.automationwatchdog.net.NetworkHandler;
 import com.noobplayz.automationwatchdog.net.StatusResponsePayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
+import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
@@ -27,13 +28,15 @@ public class DashboardScreen extends Screen {
 
         this.addDrawableChild(ButtonWidget.builder(
                 Text.translatable("screen.automation-watchdog.button.refresh"),
-                b -> ClientPlayNetworking.send(new StatusRequestPayload())
+                b -> ClientPlayNetworking.send(NetworkHandler.STATUS_REQUEST_ID,
+                        PacketByteBufs.empty())
         ).dimensions(this.width / 2 - btnW - 10, btnY, btnW, 20).build());
 
         this.addDrawableChild(ButtonWidget.builder(
                 Text.translatable("screen.automation-watchdog.button.history"),
                 b -> {
-                    ClientPlayNetworking.send(new StatusRequestPayload());
+                    ClientPlayNetworking.send(NetworkHandler.STATUS_REQUEST_ID,
+                            PacketByteBufs.empty());
                     MinecraftClient.getInstance().setScreen(new HistoryScreen());
                 }
         ).dimensions(this.width / 2, btnY, btnW, 20).build());
