@@ -1,6 +1,7 @@
 package com.noobplayz.automationwatchdog;
 
 import com.noobplayz.automationwatchdog.client.ClientKeyHandler;
+import com.noobplayz.automationwatchdog.client.SelectionRenderer;
 import com.noobplayz.automationwatchdog.net.NetworkHandler;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
@@ -22,5 +23,6 @@ public class AutomationWatchdogClient implements ClientModInitializer {
 
         NetworkHandler.registerClient();
         ClientKeyHandler.register();
+        SelectionRenderer.register();
     }
 }

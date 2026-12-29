@@ -6,8 +6,16 @@ import com.noobplayz.automationwatchdog.core.MonitorTarget;
 import com.noobplayz.automationwatchdog.data.ConfigManager;
 import com.noobplayz.automationwatchdog.data.InventoryScanner;
 import net.minecraft.inventory.Inventory;
+import net.minecraft.item.Item;
+import net.minecraft.registry.Registries;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.network.ServerPlayerEntity;
 import net.minecraft.server.world.ServerWorld;
+import net.minecraft.util.Identifier;
+import net.minecraft.util.math.Vec3d;
+
+import java.util.HashSet;
+import java.util.Set;
 
 public class FarmMonitor implements Monitor {
     private final MonitorTarget target;
@@ -22,21 +30,14 @@ public class FarmMonitor implements Monitor {
     @Override
     public void check(MinecraftServer server) {
         ServerWorld world = server.getWorld(target.dimension());
-        if (world == null) {
-            status = MonitorStatus.ALERT;
-            return;
-        }
+        if (world == null) { status = MonitorStatus.ALERT; return; }
 
         Inventory inv = InventoryScanner.getInventory(world, target.pos());
-        if (inv == null) {
-            status = MonitorStatus.ALERT;
-            return;
-        }
+        if (inv == null) { status = MonitorStatus.ALERT; return; }
 
-        int current = InventoryScanner.countTotalItems(inv);
+        int current = countTracked(inv);
 
         if (lastItemCount < 0) {
-            // First sample — record baseline, don't alert
             lastItemCount = current;
             stalledChecks = 0;
             status = MonitorStatus.OK;
@@ -44,26 +45,73 @@ public class FarmMonitor implements Monitor {
         }
 
         if (current != lastItemCount) {
-            // Count changed in EITHER direction = activity.
-            // Increase = production, decrease = pickup/drain.
-            // Neither is a stall.
             stalledChecks = 0;
             status = MonitorStatus.OK;
         } else {
-            // Count unchanged — possible stall
-            stalledChecks++;
-            int warn = ConfigManager.getConfig().farmIdleWarnChecks;
-            int alert = ConfigManager.getConfig().farmIdleAlertChecks;
-            if (stalledChecks >= alert) {
-                status = MonitorStatus.ALERT;
-            } else if (stalledChecks >= warn) {
+            boolean stranger = isStrangerNearby(server, world);
+            boolean owner    = isOwnerNearby(server, world);
+
+            if (stranger) {
+                // Non-owner near farm — possible interference. Warn immediately.
                 status = MonitorStatus.WARNING;
+            } else if (owner) {
+                // Owner is at the farm — pause stall counting, don't warn
+                if (stalledChecks > 0) stalledChecks--;
+                status = MonitorStatus.OK;
+            } else {
+                // Nobody nearby — normal stall detection
+                stalledChecks++;
+                int warn = ConfigManager.getConfig().farmIdleWarnChecks;
+                int alert = ConfigManager.getConfig().farmIdleAlertChecks;
+                if (stalledChecks >= alert)      status = MonitorStatus.ALERT;
+                else if (stalledChecks >= warn)  status = MonitorStatus.WARNING;
             }
         }
 
         lastItemCount = current;
-        AutomationWatchdog.LOGGER.debug("{} -> {} items (stalled {} checks)",
-                target.displayName(), current, stalledChecks);
+        AutomationWatchdog.LOGGER.debug("{} -> {} items (stalled {}, filter={})",
+                target.displayName(), current, stalledChecks, target.filterItems());
+    }
+
+    private int countTracked(Inventory inv) {
+        if (!target.hasFilter()) {
+            return InventoryScanner.countTotalItems(inv);
+        }
+        Set<Item> allowed = new HashSet<>();
+        for (String id : target.filterItems()) {
+            Identifier ident = Identifier.tryParse(id);
+            if (ident != null) {
+                Item item = Registries.ITEM.get(ident);
+                if (item != null) allowed.add(item);
+            }
+        }
+        if (allowed.isEmpty()) return InventoryScanner.countTotalItems(inv);
+        return InventoryScanner.countItems(inv, allowed);
+    }
+
+    private boolean isOwnerNearby(MinecraftServer server, ServerWorld world) {
+        if (!target.hasOwner()) return false;
+        double r2 = (double) ConfigManager.getConfig().farmProximityRadius
+                * ConfigManager.getConfig().farmProximityRadius;
+        Vec3d farmPos = Vec3d.of(target.pos());
+        for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+            if (player.getWorld() != world) continue;
+            if (!player.getUuidAsString().equals(target.owner())) continue;
+            if (player.getPos().squaredDistanceTo(farmPos) <= r2) return true;
+        }
+        return false;
+    }
+
+    private boolean isStrangerNearby(MinecraftServer server, ServerWorld world) {
+        double r2 = (double) ConfigManager.getConfig().farmProximityRadius
+                * ConfigManager.getConfig().farmProximityRadius;
+        Vec3d farmPos = Vec3d.of(target.pos());
+        for (ServerPlayerEntity player : server.getPlayerManager().getPlayerList()) {
+            if (player.getWorld() != world) continue;
+            if (target.hasOwner() && player.getUuidAsString().equals(target.owner())) continue;
+            if (player.getPos().squaredDistanceTo(farmPos) <= r2) return true;
+        }
+        return false;
     }
 
     public int getLastItemCount() { return lastItemCount; }

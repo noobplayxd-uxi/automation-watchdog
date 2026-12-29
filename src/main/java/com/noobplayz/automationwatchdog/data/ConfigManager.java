@@ -28,6 +28,7 @@ public final class ConfigManager {
         public int farmIdleAlertChecks = 60;
         public int storageWarnPercent = 75;
         public int storageFullPercent = 90;
+        public int farmProximityRadius = 16;   // NEW — blocks
         public List<TargetConfig> targets = new ArrayList<>();
     }
 
@@ -35,17 +36,21 @@ public final class ConfigManager {
         public String dimension;
         public int x, y, z;
         public String type;
-        public String label;
+        public String label = "";
+        public String owner = "";                    // NEW — UUID string
+        public List<String> filterItems = new ArrayList<>();  // NEW — item IDs
 
         public TargetConfig() {}
 
-        public TargetConfig(String dimension, BlockPos pos, String type, String label) {
+        public TargetConfig(String dimension, BlockPos pos, String type,
+                            String label, String owner) {
             this.dimension = dimension;
             this.x = pos.getX();
             this.y = pos.getY();
             this.z = pos.getZ();
             this.type = type;
             this.label = label == null ? "" : label;
+            this.owner = owner == null ? "" : owner;
         }
 
         public MonitorTarget toTarget() {
@@ -53,7 +58,8 @@ public final class ConfigManager {
             RegistryKey<World> key = id != null
                     ? RegistryKey.of(RegistryKeys.WORLD, id)
                     : World.OVERWORLD;
-            return new MonitorTarget(key, new BlockPos(x, y, z), type, label);
+            return new MonitorTarget(key, new BlockPos(x, y, z), type, label,
+                    owner, filterItems == null ? new ArrayList<>() : filterItems);
         }
     }
 
@@ -88,4 +94,6 @@ public final class ConfigManager {
     }
 
     public static Config getConfig() { return config; }
+
+    private ConfigManager() {}
 }

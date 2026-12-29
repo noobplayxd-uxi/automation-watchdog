@@ -16,11 +16,9 @@ public class WatchdogSelectionTool extends Item {
 
     @Override
     public TypedActionResult<ItemStack> use(World world, PlayerEntity user, Hand hand) {
-        // Right-click air → hint message
-        if (!world.isClient && user instanceof ServerPlayerEntity serverPlayer) {
-            serverPlayer.sendMessage(Text.literal(
-                    "§e[WatchDog] §rLook at a block to select a corner. " +
-                    "Sneak = pos1, normal = pos2."), false);
+        if (!world.isClient && user instanceof ServerPlayerEntity sp) {
+            sp.sendMessage(Text.literal(
+                    "§e[WatchDog] §rLeft-click = Pos1  |  Right-click = Pos2"), false);
         }
         return TypedActionResult.success(user.getStackInHand(hand));
     }
