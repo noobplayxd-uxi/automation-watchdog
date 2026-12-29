@@ -1,0 +1,12 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:brush"
+    }
+  ],
+  "result": {
+    "item": "automation-watchdog:watchdog_scanner",
+    "count": 1
+  }
+}

@@ -1,10 +1,13 @@
 {
   "key.automation-watchdog.dashboard": "Open WatchDog Dashboard",
   "category.automation-watchdog": "Automation WatchDog",
+  "category.automation-watchdog.misc": "Misc",
 
   "screen.automation-watchdog.dashboard.title": "Automation WatchDog Dashboard",
   "screen.automation-watchdog.monitor.title": "Monitor: %s",
   "screen.automation-watchdog.history.title": "Production History",
+  "screen.automation-watchdog.settings.title": "Settings",
+  "screen.automation-watchdog.settings.hint": "To change settings, edit the config file:",
 
   "screen.automation-watchdog.status.ok": "OK",
   "screen.automation-watchdog.status.warning": "WARNING",
@@ -15,6 +18,7 @@
   "screen.automation-watchdog.button.history": "History",
   "screen.automation-watchdog.button.back": "Back",
   "screen.automation-watchdog.button.close": "Close",
+  "screen.automation-watchdog.button.settings": "Settings",
   "screen.automation-watchdog.button.details": "Details",
 
   "screen.automation-watchdog.empty": "No monitors configured. Use /watchdog add to create one.",
@@ -65,7 +69,5 @@
 
   "alert.automation-watchdog.prefix": "[WatchDog]",
   "alert.automation-watchdog.status_changed": "%s is now %s",
-  "alert.automation-watchdog.recovered": "%s recovered",
-
-  "category.automation-watchdog.misc": "Misc"
+  "alert.automation-watchdog.recovered": "%s recovered"
 }

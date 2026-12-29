@@ -1,9 +1,11 @@
 package com.noobplayz.automationwatchdog.command;
 
+import com.noobplayz.automationwatchdog.alerts.AlertManager;
 import com.noobplayz.automationwatchdog.core.MonitorRegistry;
 import com.noobplayz.automationwatchdog.core.MonitorStatus;
 import com.noobplayz.automationwatchdog.core.WatchdogManager;
 import com.noobplayz.automationwatchdog.data.ConfigManager;
+import com.noobplayz.automationwatchdog.data.ProductionHistory;
 import com.noobplayz.automationwatchdog.monitors.Monitor;
 import com.mojang.brigadier.CommandDispatcher;
 import com.mojang.brigadier.arguments.StringArgumentType;
@@ -27,9 +29,7 @@ public final class WatchdogCommand {
 
     private static final SuggestionProvider<ServerCommandSource> TYPE_SUGGESTIONS =
             (ctx, builder) -> {
-                for (String t : TYPES) {
-                    builder.suggest(t);
-                }
+                for (String t : TYPES) builder.suggest(t);
                 return builder.buildFuture();
             };
 
@@ -57,7 +57,9 @@ public final class WatchdogCommand {
                 .then(CommandManager.literal("list")
                         .executes(WatchdogCommand::list))
                 .then(CommandManager.literal("status")
-                        .executes(WatchdogCommand::status)));
+                        .executes(WatchdogCommand::status))
+                .then(CommandManager.literal("clear")
+                        .executes(WatchdogCommand::clear)));
     }
 
     private static int add(CommandContext<ServerCommandSource> ctx, String label)
@@ -79,19 +81,16 @@ public final class WatchdogCommand {
             return 0;
         }
         if ("activity".equals(type) && !(be instanceof AbstractFurnaceBlockEntity)) {
-            src.sendError(Text.translatable(
-                    "command.automation-watchdog.requires_furnace"));
+            src.sendError(Text.translatable("command.automation-watchdog.requires_furnace"));
             return 0;
         }
         if (!"activity".equals(type) && !(be instanceof Inventory)) {
-            src.sendError(Text.translatable(
-                    "command.automation-watchdog.requires_inventory"));
+            src.sendError(Text.translatable("command.automation-watchdog.requires_inventory"));
             return 0;
         }
 
         String dim = src.getWorld().getRegistryKey().getValue().toString();
-        ConfigManager.TargetConfig tc =
-                new ConfigManager.TargetConfig(dim, pos, type, label);
+        ConfigManager.TargetConfig tc = new ConfigManager.TargetConfig(dim, pos, type, label);
         ConfigManager.getConfig().targets.add(tc);
         ConfigManager.save();
 
@@ -149,9 +148,7 @@ public final class WatchdogCommand {
         for (var tc : targets) {
             Text line = Text.translatable("command.automation-watchdog.target_line",
                     tc.type,
-                    String.valueOf(tc.x),
-                    String.valueOf(tc.y),
-                    String.valueOf(tc.z),
+                    String.valueOf(tc.x), String.valueOf(tc.y), String.valueOf(tc.z),
                     tc.dimension);
             if (!tc.label.isEmpty()) {
                 line = line.copy().append(Text.literal(" '" + tc.label + "'"));
@@ -178,6 +175,25 @@ public final class WatchdogCommand {
                     m.getName(), s.name());
             src.sendFeedback(() -> line, false);
         }
+        return 1;
+    }
+
+    private static int clear(CommandContext<ServerCommandSource> ctx) {
+        ServerCommandSource src = ctx.getSource();
+
+        ConfigManager.getConfig().targets.clear();
+        ConfigManager.save();
+
+        AlertManager.clear();
+        WatchdogManager.reloadMonitors();
+
+        ProductionHistory history = ProductionHistory.get(src.getServer());
+        history.timestamps.clear();
+        history.counts.clear();
+        history.markDirty();
+
+        src.sendFeedback(() ->
+                Text.literal("§a[WatchDog] §rCleared all targets, monitors, and history."), true);
         return 1;
     }
 

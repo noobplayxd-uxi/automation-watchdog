@@ -36,17 +36,21 @@ public class FarmMonitor implements Monitor {
         int current = InventoryScanner.countTotalItems(inv);
 
         if (lastItemCount < 0) {
-            // First sample — record baseline, don't flag
+            // First sample — record baseline, don't alert
             lastItemCount = current;
             stalledChecks = 0;
             status = MonitorStatus.OK;
             return;
         }
 
-        if (current > lastItemCount) {
+        if (current != lastItemCount) {
+            // Count changed in EITHER direction = activity.
+            // Increase = production, decrease = pickup/drain.
+            // Neither is a stall.
             stalledChecks = 0;
             status = MonitorStatus.OK;
         } else {
+            // Count unchanged — possible stall
             stalledChecks++;
             int warn = ConfigManager.getConfig().farmIdleWarnChecks;
             int alert = ConfigManager.getConfig().farmIdleAlertChecks;
@@ -62,26 +66,10 @@ public class FarmMonitor implements Monitor {
                 target.displayName(), current, stalledChecks);
     }
 
-    public int getLastItemCount() {
-        return lastItemCount;
-    }
+    public int getLastItemCount() { return lastItemCount; }
+    public int getStalledChecks() { return stalledChecks; }
 
-    public int getStalledChecks() {
-        return stalledChecks;
-    }
-
-    @Override
-    public String getName() {
-        return "Farm [" + target.displayName() + "]";
-    }
-
-    @Override
-    public MonitorStatus getStatus() {
-        return status;
-    }
-
-    @Override
-    public MonitorTarget getTarget() {
-        return target;
-    }
+    @Override public String getName() { return "Farm [" + target.displayName() + "]"; }
+    @Override public MonitorStatus getStatus() { return status; }
+    @Override public MonitorTarget getTarget() { return target; }
 }
