@@ -168,9 +168,8 @@ public class DashboardScreen extends Screen {
     }
 
     @Override
-    public boolean mouseScrolled(double mouseX, double mouseY,
-                                  double horizontalAmount, double verticalAmount) {
-        scrollOffset -= (int)(verticalAmount * 20);
+    public boolean mouseScrolled(double mouseX, double mouseY, double amount) {
+        scrollOffset -= (int)(amount * 20);
         return true;
     }
 
