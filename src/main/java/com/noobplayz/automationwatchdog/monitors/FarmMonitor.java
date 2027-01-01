@@ -44,22 +44,30 @@ public class FarmMonitor implements Monitor {
             return;
         }
 
-        if (current != lastItemCount) {
-            stalledChecks = 0;
-            status = MonitorStatus.OK;
-        } else {
-            boolean stranger = isStrangerNearby(server, world);
-            boolean owner    = isOwnerNearby(server, world);
+        boolean stranger = isStrangerNearby(server, world);
 
-            if (stranger) {
-                // Non-owner near farm — possible interference. Warn immediately.
-                status = MonitorStatus.WARNING;
-            } else if (owner) {
-                // Owner is at the farm — pause stall counting, don't warn
+        // Chest ≥ 90% full — count can't grow; that's a storage issue, not a farm stall
+        float fill = InventoryScanner.getFillPercentage(inv);
+        if (fill >= 0.9f) {
+            stalledChecks = 0;
+            status = stranger ? MonitorStatus.WARNING : MonitorStatus.OK;
+            lastItemCount = current;
+            return;
+        }
+
+        if (current != lastItemCount) {
+            // Count changed (up OR down) → activity, not a stall
+            stalledChecks = 0;
+            status = stranger ? MonitorStatus.WARNING : MonitorStatus.OK;
+        } else if (stranger) {
+            // No production AND stranger near — suspicious
+            status = MonitorStatus.WARNING;
+        } else {
+            boolean owner = isOwnerNearby(server, world);
+            if (owner) {
                 if (stalledChecks > 0) stalledChecks--;
                 status = MonitorStatus.OK;
             } else {
-                // Nobody nearby — normal stall detection
                 stalledChecks++;
                 int warn = ConfigManager.getConfig().farmIdleWarnChecks;
                 int alert = ConfigManager.getConfig().farmIdleAlertChecks;
@@ -69,14 +77,12 @@ public class FarmMonitor implements Monitor {
         }
 
         lastItemCount = current;
-        AutomationWatchdog.LOGGER.debug("{} -> {} items (stalled {}, filter={})",
-                target.displayName(), current, stalledChecks, target.filterItems());
+        AutomationWatchdog.LOGGER.debug("{} -> {} items (stalled {}, fill {})",
+                target.displayName(), current, stalledChecks, fill);
     }
 
     private int countTracked(Inventory inv) {
-        if (!target.hasFilter()) {
-            return InventoryScanner.countTotalItems(inv);
-        }
+        if (!target.hasFilter()) return InventoryScanner.countTotalItems(inv);
         Set<Item> allowed = new HashSet<>();
         for (String id : target.filterItems()) {
             Identifier ident = Identifier.tryParse(id);

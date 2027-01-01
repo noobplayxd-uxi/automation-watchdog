@@ -7,10 +7,9 @@ import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 
 public final class WatchdogManager {
     private static int tickCounter = 0;
-    private static final int CHECK_INTERVAL = 20; // once per second
+    private static final int CHECK_INTERVAL = 20;
 
     public static void initialize() {
-        // Drive the detection loop
         ServerTickEvents.END_SERVER_TICK.register(server -> {
             if (++tickCounter >= CHECK_INTERVAL) {
                 tickCounter = 0;
@@ -18,14 +17,12 @@ public final class WatchdogManager {
             }
         });
 
-        // Load config + build monitor list when the server is ready
         ServerLifecycleEvents.SERVER_STARTED.register(server -> {
             ConfigManager.load();
             reloadMonitors();
         });
     }
 
-    /** Clears and re-registers all monitors from the current config. */
     public static void reloadMonitors() {
         MonitorRegistry.clear();
         for (ConfigManager.TargetConfig cfg : ConfigManager.getConfig().targets) {
@@ -35,11 +32,10 @@ public final class WatchdogManager {
                 case "storage"    -> new StorageMonitor(target);
                 case "production" -> new ProductionMonitor(target);
                 case "activity"   -> new ActivityMonitor(target);
+                case "region"     -> new RegionMonitor(target);   // NEW
                 default           -> null;
             };
-            if (monitor != null) {
-                MonitorRegistry.register(monitor);
-            }
+            if (monitor != null) MonitorRegistry.register(monitor);
         }
     }
 }

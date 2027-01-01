@@ -18,7 +18,7 @@ public class WatchdogSelectionTool extends Item {
     public TypedActionResult<ItemStack> use(World world, PlayerEntity user, Hand hand) {
         if (!world.isClient && user instanceof ServerPlayerEntity sp) {
             sp.sendMessage(Text.literal(
-                    "§e[WatchDog] §rLeft-click = Pos1  |  Right-click = Pos2"), false);
+                    "§e[WatchDog] §rScanner: Left-click = Pos1 | Right-click = Pos2"), false);
         }
         return TypedActionResult.success(user.getStackInHand(hand));
     }

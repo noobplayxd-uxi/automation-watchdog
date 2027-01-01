@@ -28,17 +28,19 @@ public final class ConfigManager {
         public int farmIdleAlertChecks = 60;
         public int storageWarnPercent = 75;
         public int storageFullPercent = 90;
-        public int farmProximityRadius = 16;   // NEW — blocks
+        public int farmProximityRadius = 16;
         public List<TargetConfig> targets = new ArrayList<>();
     }
 
     public static class TargetConfig {
         public String dimension;
         public int x, y, z;
+        public int x2, y2, z2;
         public String type;
         public String label = "";
-        public String owner = "";                    // NEW — UUID string
-        public List<String> filterItems = new ArrayList<>();  // NEW — item IDs
+        public String owner = "";
+        public String ownerName = "";                 // NEW — display name
+        public List<String> filterItems = new ArrayList<>();
 
         public TargetConfig() {}
 
@@ -53,13 +55,25 @@ public final class ConfigManager {
             this.owner = owner == null ? "" : owner;
         }
 
+        public TargetConfig(String dimension, BlockPos pos, BlockPos pos2, String type,
+                            String label, String owner) {
+            this(dimension, pos, type, label, owner);
+            if (pos2 != null) {
+                this.x2 = pos2.getX();
+                this.y2 = pos2.getY();
+                this.z2 = pos2.getZ();
+            }
+        }
+
         public MonitorTarget toTarget() {
             Identifier id = Identifier.tryParse(dimension == null ? "" : dimension);
             RegistryKey<World> key = id != null
                     ? RegistryKey.of(RegistryKeys.WORLD, id)
                     : World.OVERWORLD;
-            return new MonitorTarget(key, new BlockPos(x, y, z), type, label,
-                    owner, filterItems == null ? new ArrayList<>() : filterItems);
+            BlockPos pos2 = "region".equals(type) ? new BlockPos(x2, y2, z2) : null;
+            return new MonitorTarget(key, new BlockPos(x, y, z), pos2, type, label,
+                    owner, ownerName == null ? "" : ownerName,
+                    filterItems == null ? new ArrayList<>() : filterItems);
         }
     }
 

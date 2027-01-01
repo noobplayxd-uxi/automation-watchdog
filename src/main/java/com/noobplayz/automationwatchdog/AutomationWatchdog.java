@@ -13,6 +13,7 @@ import net.fabricmc.fabric.api.itemgroup.v1.ItemGroupEvents;
 import net.minecraft.item.Item;
 import net.minecraft.item.ItemGroups;
 import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.particle.ParticleTypes;
 import net.minecraft.registry.Registries;
 import net.minecraft.registry.Registry;
@@ -32,6 +33,17 @@ public class AutomationWatchdog implements ModInitializer {
     public static final Item WATCHDOG_SCANNER =
             new WatchdogSelectionTool(new Item.Settings().maxCount(1));
 
+    /** True if the held item is the custom scanner OR a wooden axe. */
+    private static boolean isSelectionTool(ItemStack stack) {
+        return stack.getItem() instanceof WatchdogSelectionTool
+                || stack.getItem() == Items.WOODEN_AXE;
+    }
+
+    /** Wooden axe requires sneak to avoid breaking vanilla behavior. */
+    private static boolean needsSneak(ItemStack stack) {
+        return stack.getItem() == Items.WOODEN_AXE;
+    }
+
     @Override
     public void onInitialize() {
         Registry.register(Registries.ITEM,
@@ -39,10 +51,11 @@ public class AutomationWatchdog implements ModInitializer {
         ItemGroupEvents.modifyEntriesEvent(ItemGroups.TOOLS)
                 .register(entries -> entries.add(WATCHDOG_SCANNER));
 
-        // LEFT-CLICK → pos1 (Litematica style)
+        // LEFT-CLICK → pos1
         AttackBlockCallback.EVENT.register((player, world, hand, pos, direction) -> {
             ItemStack stack = player.getStackInHand(hand);
-            if (!(stack.getItem() instanceof WatchdogSelectionTool)) return ActionResult.PASS;
+            if (!isSelectionTool(stack)) return ActionResult.PASS;
+            if (needsSneak(stack) && !player.isSneaking()) return ActionResult.PASS;
 
             SelectionManager.setPos1(player.getUuid(), pos);
 
@@ -59,10 +72,11 @@ public class AutomationWatchdog implements ModInitializer {
             return ActionResult.SUCCESS;
         });
 
-        // RIGHT-CLICK → pos2 (Litematica style)
+        // RIGHT-CLICK → pos2
         UseBlockCallback.EVENT.register((player, world, hand, hitResult) -> {
             ItemStack stack = player.getStackInHand(hand);
-            if (!(stack.getItem() instanceof WatchdogSelectionTool)) return ActionResult.PASS;
+            if (!isSelectionTool(stack)) return ActionResult.PASS;
+            if (needsSneak(stack) && !player.isSneaking()) return ActionResult.PASS;
 
             BlockPos pos = hitResult.getBlockPos();
             SelectionManager.setPos2(player.getUuid(), pos);
@@ -83,7 +97,7 @@ public class AutomationWatchdog implements ModInitializer {
         NetworkHandler.registerCommon();
         WatchdogManager.initialize();
         WatchdogCommand.register();
-        LOGGER.info("Automation WatchDog initialized");
+        LOGGER.info("Automation WatchDog initialized (wooden axe = sneak+click to select)");
     }
 
     private static void broadcastSelection(ServerPlayerEntity sp) {
@@ -94,6 +108,8 @@ public class AutomationWatchdog implements ModInitializer {
                     "§a[WatchDog] §rSelection: §b" + min.toShortString() +
                     "§r → §b" + max.toShortString() +
                     "§r (§e" + data.volume() + "§r blocks)"), false);
+            sp.sendMessage(Text.literal(
+                    "§a[WatchDog] §rRegister with §e/watchdog add region <name>"), false);
         }
     }
 }

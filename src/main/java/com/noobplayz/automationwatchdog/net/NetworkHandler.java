@@ -4,11 +4,7 @@ import com.noobplayz.automationwatchdog.client.ClientDataCache;
 import com.noobplayz.automationwatchdog.core.MonitorRegistry;
 import com.noobplayz.automationwatchdog.core.MonitorTarget;
 import com.noobplayz.automationwatchdog.data.ProductionHistory;
-import com.noobplayz.automationwatchdog.monitors.ActivityMonitor;
-import com.noobplayz.automationwatchdog.monitors.FarmMonitor;
-import com.noobplayz.automationwatchdog.monitors.Monitor;
-import com.noobplayz.automationwatchdog.monitors.ProductionMonitor;
-import com.noobplayz.automationwatchdog.monitors.StorageMonitor;
+import com.noobplayz.automationwatchdog.monitors.*;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayNetworking;
@@ -26,7 +22,6 @@ public final class NetworkHandler {
     public static final Identifier STATUS_RESPONSE_ID =
             new Identifier("automation-watchdog", "status_response");
 
-    /** Register server-side receiver. Call from ModInitializer. */
     public static void registerCommon() {
         ServerPlayNetworking.registerGlobalReceiver(STATUS_REQUEST_ID,
                 (server, player, handler, buf, responseSender) -> {
@@ -39,7 +34,6 @@ public final class NetworkHandler {
                 });
     }
 
-    /** Register client-side receiver. Call from ClientModInitializer. */
     public static void registerClient() {
         ClientPlayNetworking.registerGlobalReceiver(STATUS_RESPONSE_ID,
                 (client, handler, buf, responseSender) -> {
@@ -53,6 +47,9 @@ public final class NetworkHandler {
         for (Monitor m : MonitorRegistry.getMonitors()) {
             MonitorTarget t = m.getTarget();
             NbtCompound extra = new NbtCompound();
+
+            extra.putString("owner", t.owner());
+            extra.putString("ownerName", t.ownerName());
 
             if (m instanceof FarmMonitor fm) {
                 extra.putInt("itemCount", fm.getLastItemCount());
@@ -68,6 +65,15 @@ public final class NetworkHandler {
                     extra.putBoolean("hasFuel", st.hasFuel());
                     extra.putBoolean("isLit", st.isLit());
                 }
+            } else if (m instanceof RegionMonitor rm) {
+                NbtCompound blockCounts = new NbtCompound();
+                for (var e : rm.getBlockCounts().entrySet()) {
+                    blockCounts.putInt(e.getKey(), e.getValue());
+                }
+                extra.put("blockCounts", blockCounts);
+                extra.putInt("totalBlocks", rm.getTotalBlocks());
+                extra.putString("suggestedType", rm.getSuggestedType());
+                extra.putLong("regionVolume", t.regionVolume());
             }
 
             monitors.add(new StatusResponsePayload.MonitorSnapshot(

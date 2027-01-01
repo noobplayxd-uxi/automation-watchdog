@@ -15,22 +15,33 @@ import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import com.mojang.brigadier.suggestion.SuggestionProvider;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
+import net.minecraft.block.Block;
+import net.minecraft.block.Blocks;
+import net.minecraft.block.ShulkerBoxBlock;
 import net.minecraft.block.entity.AbstractFurnaceBlockEntity;
 import net.minecraft.block.entity.BlockEntity;
 import net.minecraft.command.argument.BlockPosArgumentType;
 import net.minecraft.inventory.Inventory;
+import net.minecraft.registry.RegistryKey;
+import net.minecraft.registry.RegistryKeys;
 import net.minecraft.server.command.CommandManager;
 import net.minecraft.server.command.ServerCommandSource;
 import net.minecraft.server.network.ServerPlayerEntity;
+import net.minecraft.server.world.ServerWorld;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 import net.minecraft.util.hit.BlockHitResult;
 import net.minecraft.util.hit.HitResult;
 import net.minecraft.util.math.BlockPos;
+import net.minecraft.world.chunk.ChunkStatus;
 
+import java.util.ArrayList;
 import java.util.List;
 
 public final class WatchdogCommand {
-    private static final List<String> TYPES = List.of("farm", "storage", "production", "activity");
+    private static final List<String> TYPES =
+            List.of("farm", "storage", "production", "activity", "region");
+    private static final int MAX_REGION_VOLUME = 25000;
 
     private static final SuggestionProvider<ServerCommandSource> TYPE_SUGGESTIONS =
             (ctx, builder) -> {
@@ -46,6 +57,11 @@ public final class WatchdogCommand {
         dispatcher.register(CommandManager.literal("watchdog")
                 .requires(src -> src.hasPermissionLevel(2))
                 .then(CommandManager.literal("add")
+                        .then(CommandManager.literal("region")
+                                .executes(ctx -> addRegion(ctx, ""))
+                                .then(CommandManager.argument("label", StringArgumentType.greedyString())
+                                        .executes(ctx -> addRegion(ctx,
+                                                StringArgumentType.getString(ctx, "label")))))
                         .then(CommandManager.argument("type", StringArgumentType.word())
                                 .suggests(TYPE_SUGGESTIONS)
                                 .then(CommandManager.argument("pos", BlockPosArgumentType.blockPos())
@@ -65,8 +81,14 @@ public final class WatchdogCommand {
                                         .executes(WatchdogCommand::showFilter)
                                         .then(CommandManager.argument("item", StringArgumentType.word())
                                                 .executes(WatchdogCommand::setFilter)))))
+                .then(CommandManager.literal("scan")
+                        .then(CommandManager.argument("name", StringArgumentType.word())
+                                .executes(ctx -> scan(ctx, false))
+                                .then(CommandManager.literal("register")
+                                        .executes(ctx -> scan(ctx, true)))))
                 .then(CommandManager.literal("pos1").executes(WatchdogCommand::pos1))
                 .then(CommandManager.literal("pos2").executes(WatchdogCommand::pos2))
+                .then(CommandManager.literal("help").executes(WatchdogCommand::help))
                 .then(CommandManager.literal("list").executes(WatchdogCommand::list))
                 .then(CommandManager.literal("status").executes(WatchdogCommand::status))
                 .then(CommandManager.literal("clear").executes(WatchdogCommand::clear)));
@@ -79,8 +101,147 @@ public final class WatchdogCommand {
                 .findFirst().orElse(null);
     }
 
-    /** /watchdog pos1 — raycast to looked-at block, set as pos1 */
-    private static int pos1(CommandContext<ServerCommandSource> ctx) {
+    private static String ownerName(ServerCommandSource src) {
+        return src.getPlayer() != null ? src.getPlayer().getName().getString() : "";
+    }
+
+    private static String ownerUuid(ServerCommandSource src) {
+        return src.getPlayer() != null ? src.getPlayer().getUuidAsString() : "";
+    }
+
+    private static int addRegion(CommandContext<ServerCommandSource> ctx, String label)
+            throws CommandSyntaxException {
+        ServerCommandSource src = ctx.getSource();
+        ServerPlayerEntity player = src.getPlayer();
+        if (player == null) {
+            src.sendError(Text.literal("§c[WatchDog] §rPlayer-only command."));
+            return 0;
+        }
+        SelectionData data = SelectionManager.get(player.getUuid());
+        if (!data.isComplete()) {
+            src.sendError(Text.literal(
+                    "§c[WatchDog] §rNo selection. Use §e/watchdog pos1§r and §e/watchdog pos2§r first."));
+            return 0;
+        }
+        BlockPos min = data.min(), max = data.max();
+        long volume = data.volume();
+        if (volume > MAX_REGION_VOLUME) {
+            src.sendError(Text.literal(
+                    "§c[WatchDog] §rRegion too large: §e" + volume +
+                    "§r blocks (max §e" + MAX_REGION_VOLUME + "§r)."));
+            return 0;
+        }
+        String dim = src.getWorld().getRegistryKey().getValue().toString();
+        ConfigManager.TargetConfig tc = new ConfigManager.TargetConfig(
+                dim, min, max, "region", label, ownerUuid(src));
+        tc.ownerName = ownerName(src);
+        ConfigManager.getConfig().targets.add(tc);
+        ConfigManager.save();
+        WatchdogManager.reloadMonitors();
+        String name = label.isEmpty() ? "region@" + min.toShortString() : label;
+        src.sendFeedback(() -> Text.literal(
+                "§a[WatchDog] §rRegion monitor added: §b" + name +
+                "§r (§e" + volume + "§r blocks)"), true);
+        return 1;
+    }
+
+    private static int scan(CommandContext<ServerCommandSource> ctx, boolean register)
+            throws CommandSyntaxException {
+        ServerCommandSource src = ctx.getSource();
+        String name = StringArgumentType.getString(ctx, "name");
+        ConfigManager.TargetConfig region = ConfigManager.getConfig().targets.stream()
+                .filter(tc -> "region".equals(tc.type) && tc.label.equalsIgnoreCase(name))
+                .findFirst().orElse(null);
+        if (region == null) {
+            src.sendError(Text.literal(
+                    "§c[WatchDog] §rNo region named '" + name + "'. Use §e/watchdog list§r."));
+            return 0;
+        }
+        Identifier dimId = Identifier.tryParse(region.dimension);
+        if (dimId == null) {
+            src.sendError(Text.literal("§c[WatchDog] §rInvalid dimension."));
+            return 0;
+        }
+        ServerWorld world = src.getServer().getWorld(RegistryKey.of(RegistryKeys.WORLD, dimId));
+        if (world == null) {
+            src.sendError(Text.literal("§c[WatchDog] §rWorld not loaded."));
+            return 0;
+        }
+        BlockPos min = new BlockPos(
+                Math.min(region.x, region.x2),
+                Math.min(region.y, region.y2),
+                Math.min(region.z, region.z2));
+        BlockPos max = new BlockPos(
+                Math.max(region.x, region.x2),
+                Math.max(region.y, region.y2),
+                Math.max(region.z, region.z2));
+
+        List<BlockPos> containers = new ArrayList<>();
+        for (int x = min.getX(); x <= max.getX(); x++) {
+            for (int z = min.getZ(); z <= max.getZ(); z++) {
+                if (world.getChunk(x >> 4, z >> 4, ChunkStatus.FULL, false) == null) continue;
+                for (int y = min.getY(); y <= max.getY(); y++) {
+                    BlockPos pos = new BlockPos(x, y, z);
+                    Block b = world.getBlockState(pos).getBlock();
+                    if (b == Blocks.CHEST || b == Blocks.TRAPPED_CHEST
+                            || b == Blocks.BARREL || b == Blocks.HOPPER
+                            || b instanceof ShulkerBoxBlock) {
+                        containers.add(pos);
+                    }
+                }
+            }
+        }
+
+        if (containers.isEmpty()) {
+            src.sendFeedback(() -> Text.literal(
+                    "§e[WatchDog] §rNo storage containers found in region §b" + name), false);
+            return 0;
+        }
+
+        final int total = containers.size();
+        src.sendFeedback(() -> Text.literal(
+                "§a[WatchDog] §rFound §e" + total + "§r container(s):"), false);
+
+        int registered = 0;
+        for (BlockPos pos : containers) {
+            if (register) {
+                boolean exists = ConfigManager.getConfig().targets.stream()
+                        .anyMatch(tc -> tc.type.equals("storage")
+                                && tc.x == pos.getX() && tc.y == pos.getY() && tc.z == pos.getZ());
+                if (!exists) {
+                    ConfigManager.TargetConfig newTc = new ConfigManager.TargetConfig(
+                            region.dimension, pos, "storage", "", region.owner);
+                    newTc.ownerName = region.ownerName;
+                    ConfigManager.getConfig().targets.add(newTc);
+                    registered++;
+                }
+            }
+            String line = (register ? "§a+ " : "§7 - ") + "§b" + pos.toShortString();
+            src.sendFeedback(() -> Text.literal(line), false);
+        }
+
+        if (register) {
+            if (registered > 0) {
+                ConfigManager.save();
+                WatchdogManager.reloadMonitors();
+                final int count = registered;
+                src.sendFeedback(() -> Text.literal(
+                        "§a[WatchDog] §rRegistered §e" + count + "§r new storage monitor(s)."), true);
+            } else {
+                src.sendFeedback(() -> Text.literal(
+                        "§e[WatchDog] §rAll containers already registered."), false);
+            }
+        } else {
+            src.sendFeedback(() -> Text.literal(
+                    "§7Use §e/watchdog scan " + name + " register§r to add them."), false);
+        }
+        return 1;
+    }
+
+    private static int pos1(CommandContext<ServerCommandSource> ctx) { return setPos(ctx, true); }
+    private static int pos2(CommandContext<ServerCommandSource> ctx) { return setPos(ctx, false); }
+
+    private static int setPos(CommandContext<ServerCommandSource> ctx, boolean isPos1) {
         ServerCommandSource src = ctx.getSource();
         ServerPlayerEntity player = src.getPlayer();
         if (player == null) {
@@ -93,43 +254,40 @@ public final class WatchdogCommand {
             return 0;
         }
         BlockPos pos = bhr.getBlockPos();
-        SelectionManager.setPos1(player.getUuid(), pos);
-        src.sendFeedback(() -> Text.literal(
-                "§e[WatchDog] §rPos1 set to §b" + pos.toShortString()), false);
-        announceIfComplete(src, player);
-        return 1;
-    }
+        if (isPos1) SelectionManager.setPos1(player.getUuid(), pos);
+        else        SelectionManager.setPos2(player.getUuid(), pos);
 
-    /** /watchdog pos2 — raycast to looked-at block, set as pos2 */
-    private static int pos2(CommandContext<ServerCommandSource> ctx) {
-        ServerCommandSource src = ctx.getSource();
-        ServerPlayerEntity player = src.getPlayer();
-        if (player == null) {
-            src.sendError(Text.literal("§c[WatchDog] §rPlayer-only command."));
-            return 0;
-        }
-        HitResult hit = player.raycast(100.0, 1.0f, false);
-        if (!(hit instanceof BlockHitResult bhr)) {
-            src.sendError(Text.literal("§c[WatchDog] §rNo block in sight (max 100 blocks)."));
-            return 0;
-        }
-        BlockPos pos = bhr.getBlockPos();
-        SelectionManager.setPos2(player.getUuid(), pos);
+        String lbl = isPos1 ? "Pos1" : "Pos2";
         src.sendFeedback(() -> Text.literal(
-                "§e[WatchDog] §rPos2 set to §b" + pos.toShortString()), false);
-        announceIfComplete(src, player);
-        return 1;
-    }
+                "§e[WatchDog] §r" + lbl + " set to §b" + pos.toShortString()), false);
 
-    private static void announceIfComplete(ServerCommandSource src, ServerPlayerEntity player) {
         SelectionData data = SelectionManager.get(player.getUuid());
         if (data.isComplete()) {
-            BlockPos min = data.min(), max = data.max();
+            BlockPos mn = data.min(), mx = data.max();
             src.sendFeedback(() -> Text.literal(
-                    "§a[WatchDog] §rSelection: §b" + min.toShortString() +
-                    "§r → §b" + max.toShortString() +
+                    "§a[WatchDog] §rSelection: §b" + mn.toShortString() +
+                    "§r → §b" + mx.toShortString() +
                     "§r (§e" + data.volume() + "§r blocks)"), false);
+            src.sendFeedback(() -> Text.literal(
+                    "§a[WatchDog] §rRegister with §e/watchdog add region <name>"), false);
         }
+        return 1;
+    }
+
+    private static int help(CommandContext<ServerCommandSource> ctx) {
+        ServerCommandSource src = ctx.getSource();
+        src.sendFeedback(() -> Text.literal("§a[WatchDog] §rCommands:"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog pos1§r | §epos2§r — raycast set corners"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog add region <name>§r — register selection as region"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog add <type> <x> <y> <z> [label]§r — point target"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog scan <region>§r — list containers in region"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog scan <region> register§r — auto-add as storage"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog filter <type> <x> <y> <z> <item>§r — set item filter"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog remove <type> <x> <y> <z>§r — remove target"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog list§r | §estatus§r | §eclear§r"), false);
+        src.sendFeedback(() -> Text.literal("§6Wooden Axe§r: §7sneak+left = pos1, sneak+right = pos2"), false);
+        src.sendFeedback(() -> Text.literal("§6Watchdog Scanner§r: §7left = pos1, right = pos2"), false);
+        return 1;
     }
 
     private static int add(CommandContext<ServerCommandSource> ctx, String label)
@@ -137,8 +295,7 @@ public final class WatchdogCommand {
         ServerCommandSource src = ctx.getSource();
         String type = StringArgumentType.getString(ctx, "type").toLowerCase();
         BlockPos pos = BlockPosArgumentType.getBlockPos(ctx, "pos");
-
-        if (!TYPES.contains(type)) {
+        if (!TYPES.contains(type) || "region".equals(type)) {
             src.sendError(Text.translatable("command.automation-watchdog.invalid_type",
                     type, String.join(", ", TYPES)));
             return 0;
@@ -157,19 +314,18 @@ public final class WatchdogCommand {
             src.sendError(Text.translatable("command.automation-watchdog.requires_inventory"));
             return 0;
         }
-
         String dim = src.getWorld().getRegistryKey().getValue().toString();
-        String owner = src.getPlayer() != null ? src.getPlayer().getUuidAsString() : "";
-        ConfigManager.TargetConfig tc = new ConfigManager.TargetConfig(dim, pos, type, label, owner);
+        ConfigManager.TargetConfig tc = new ConfigManager.TargetConfig(
+                dim, pos, type, label, ownerUuid(src));
+        tc.ownerName = ownerName(src);
         ConfigManager.getConfig().targets.add(tc);
         ConfigManager.save();
         WatchdogManager.reloadMonitors();
-
-        Text feedback = label.isEmpty()
+        Text fb = label.isEmpty()
                 ? Text.translatable("command.automation-watchdog.added", type, pos.toShortString())
                 : Text.translatable("command.automation-watchdog.added_with_label",
                         type, pos.toShortString(), label);
-        src.sendFeedback(() -> feedback, true);
+        src.sendFeedback(() -> fb, true);
         return 1;
     }
 
@@ -186,9 +342,9 @@ public final class WatchdogCommand {
         }
         ConfigManager.save();
         WatchdogManager.reloadMonitors();
-        Text feedback = Text.translatable("command.automation-watchdog.removed",
+        Text fb = Text.translatable("command.automation-watchdog.removed",
                 type, pos.toShortString());
-        src.sendFeedback(() -> feedback, true);
+        src.sendFeedback(() -> fb, true);
         return 1;
     }
 
@@ -213,14 +369,12 @@ public final class WatchdogCommand {
         String type = StringArgumentType.getString(ctx, "type").toLowerCase();
         BlockPos pos = BlockPosArgumentType.getBlockPos(ctx, "pos");
         String item = StringArgumentType.getString(ctx, "item").toLowerCase();
-
         var tc = findTarget(type, pos);
         if (tc == null) {
             src.sendError(Text.translatable("command.automation-watchdog.not_found"));
             return 0;
         }
-        if (tc.filterItems == null) tc.filterItems = new java.util.ArrayList<>();
-
+        if (tc.filterItems == null) tc.filterItems = new ArrayList<>();
         if (item.equals("clear") || item.equals("none")) {
             tc.filterItems.clear();
             ConfigManager.save();
@@ -229,7 +383,6 @@ public final class WatchdogCommand {
                     "§a[WatchDog] §rFilter cleared — counting all items."), true);
             return 1;
         }
-
         String full = item.contains(":") ? item : "minecraft:" + item;
         if (!tc.filterItems.contains(full)) tc.filterItems.add(full);
         ConfigManager.save();
@@ -249,11 +402,21 @@ public final class WatchdogCommand {
         src.sendFeedback(() -> Text.translatable("command.automation-watchdog.targets_header",
                 targets.size()), false);
         for (var tc : targets) {
-            String filterInfo = tc.filterItems == null || tc.filterItems.isEmpty()
-                    ? "" : " filter=[" + String.join(",", tc.filterItems) + "]";
+            String extra = "";
+            if ("region".equals(tc.type)) {
+                long vol = (long)(tc.x2 - tc.x + 1) * (tc.y2 - tc.y + 1) * (tc.z2 - tc.z + 1);
+                extra = " vol=" + vol;
+            }
+            if (tc.filterItems != null && !tc.filterItems.isEmpty()) {
+                extra += " filter=[" + String.join(",", tc.filterItems) + "]";
+            }
+            if (tc.ownerName != null && !tc.ownerName.isEmpty()) {
+                extra += " by=" + tc.ownerName;
+            }
+            final String ex = extra;
             Text line = Text.translatable("command.automation-watchdog.target_line",
                     tc.type, String.valueOf(tc.x), String.valueOf(tc.y), String.valueOf(tc.z),
-                    tc.dimension + filterInfo);
+                    tc.dimension + ex);
             if (!tc.label.isEmpty()) {
                 line = line.copy().append(Text.literal(" '" + tc.label + "'"));
             }
