@@ -7,6 +7,7 @@ import com.noobplayz.automationwatchdog.data.ConfigManager;
 import com.noobplayz.automationwatchdog.data.InventoryScanner;
 import net.minecraft.inventory.Inventory;
 import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
 import net.minecraft.registry.Registries;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.network.ServerPlayerEntity;
@@ -22,6 +23,7 @@ public class FarmMonitor implements Monitor {
     private MonitorStatus status = MonitorStatus.OK;
     private int lastItemCount = -1;
     private int stalledChecks = 0;
+    private boolean unexpectedItemFound = false;
 
     public FarmMonitor(MonitorTarget target) {
         this.target = target;
@@ -35,9 +37,22 @@ public class FarmMonitor implements Monitor {
         Inventory inv = InventoryScanner.getInventory(world, target.pos());
         if (inv == null) { status = MonitorStatus.ALERT; return; }
 
+        // Check for unexpected items first (filter configured + something else in chest)
+        unexpectedItemFound = hasUnexpectedItems(inv);
+        if (unexpectedItemFound) {
+            status = MonitorStatus.WARNING;
+            AutomationWatchdog.LOGGER.debug("{} has unexpected items (filter={})",
+                    target.displayName(), target.filterItems());
+            // Still update baseline counts so stall logic stays fresh
+            lastItemCount = countTracked(inv);
+            stalledChecks = 0;
+            return;
+        }
+
         int current = countTracked(inv);
 
         if (lastItemCount < 0) {
+            // First sample — establish baseline, don't alert
             lastItemCount = current;
             stalledChecks = 0;
             status = MonitorStatus.OK;
@@ -46,7 +61,7 @@ public class FarmMonitor implements Monitor {
 
         boolean stranger = isStrangerNearby(server, world);
 
-        // Chest ≥ 90% full — count can't grow; that's a storage issue, not a farm stall
+        // Chest ≥ 90% full — count can't grow; that's a storage problem, not a farm stall
         float fill = InventoryScanner.getFillPercentage(inv);
         if (fill >= 0.9f) {
             stalledChecks = 0;
@@ -56,7 +71,7 @@ public class FarmMonitor implements Monitor {
         }
 
         if (current != lastItemCount) {
-            // Count changed (up OR down) → activity, not a stall
+            // Count changed in EITHER direction = activity, not a stall
             stalledChecks = 0;
             status = stranger ? MonitorStatus.WARNING : MonitorStatus.OK;
         } else if (stranger) {
@@ -65,9 +80,11 @@ public class FarmMonitor implements Monitor {
         } else {
             boolean owner = isOwnerNearby(server, world);
             if (owner) {
+                // Owner is right there — pause stall counting
                 if (stalledChecks > 0) stalledChecks--;
                 status = MonitorStatus.OK;
             } else {
+                // Nobody nearby — normal stall detection
                 stalledChecks++;
                 int warn = ConfigManager.getConfig().farmIdleWarnChecks;
                 int alert = ConfigManager.getConfig().farmIdleAlertChecks;
@@ -81,6 +98,21 @@ public class FarmMonitor implements Monitor {
                 target.displayName(), current, stalledChecks, fill);
     }
 
+    /** True if the filter is set and the chest contains anything NOT in it. */
+    private boolean hasUnexpectedItems(Inventory inv) {
+        if (!target.hasFilter()) return false;
+        for (int i = 0; i < inv.size(); i++) {
+            ItemStack stack = inv.getStack(i);
+            if (stack.isEmpty()) continue;
+            Identifier id = Registries.ITEM.getId(stack.getItem());
+            if (!target.filterItems().contains(id.toString())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Counts only items in the filter (or all items if no filter). */
     private int countTracked(Inventory inv) {
         if (!target.hasFilter()) return InventoryScanner.countTotalItems(inv);
         Set<Item> allowed = new HashSet<>();
@@ -122,6 +154,7 @@ public class FarmMonitor implements Monitor {
 
     public int getLastItemCount() { return lastItemCount; }
     public int getStalledChecks() { return stalledChecks; }
+    public boolean hasUnexpectedItem() { return unexpectedItemFound; }
 
     @Override public String getName() { return "Farm [" + target.displayName() + "]"; }
     @Override public MonitorStatus getStatus() { return status; }

@@ -5,12 +5,18 @@ import com.noobplayz.automationwatchdog.net.NetworkHandler;
 import com.noobplayz.automationwatchdog.net.StatusResponsePayload;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayNetworking;
 import net.fabricmc.fabric.api.networking.v1.PacketByteBufs;
+import net.minecraft.block.Block;
 import net.minecraft.client.MinecraftClient;
 import net.minecraft.client.gui.DrawContext;
 import net.minecraft.client.gui.screen.Screen;
 import net.minecraft.client.gui.widget.ButtonWidget;
+import net.minecraft.item.Item;
+import net.minecraft.item.ItemStack;
+import net.minecraft.item.Items;
 import net.minecraft.nbt.NbtCompound;
+import net.minecraft.registry.Registries;
 import net.minecraft.text.Text;
+import net.minecraft.util.Identifier;
 
 import java.util.AbstractMap;
 import java.util.ArrayList;
@@ -107,9 +113,7 @@ public class MonitorScreen extends Screen {
         MinecraftClient client = MinecraftClient.getInstance();
         boolean isSelf = client.player != null
                 && ownerUuid.equals(client.player.getUuidAsString());
-        if (isSelf) {
-            return ownerName.isEmpty() ? "You" : ownerName + " (you)";
-        }
+        if (isSelf) return ownerName.isEmpty() ? "You" : ownerName + " (you)";
         return ownerName.isEmpty() ? "Another player" : ownerName;
     }
 
@@ -128,37 +132,74 @@ public class MonitorScreen extends Screen {
         return y + panelH + 12;
     }
 
+    /** Draws a row where the value has its own color (used for red unexpected-item warnings). */
+    private int drawSectionColored(DrawContext ctx, int x, int w, int y, String label,
+                                    String[][] rows, int[] valueColors) {
+        WatchdogUi.sectionHeader(ctx, this.textRenderer, x + 16, y, label);
+        y += 14;
+        int panelH = rows.length * 18 + 8;
+        WatchdogUi.panel(ctx, x, y, w, panelH);
+        for (int i = 0; i < rows.length; i++) {
+            int rowY = y + 6 + i * 18;
+            ctx.drawTextWithShadow(this.textRenderer,
+                    Text.literal(rows[i][0]), x + 16, rowY, WatchdogUi.TEXT_SECONDARY);
+            int color = (valueColors != null && i < valueColors.length)
+                    ? valueColors[i] : WatchdogUi.TEXT_PRIMARY;
+            ctx.drawTextWithShadow(this.textRenderer,
+                    Text.literal(rows[i][1]), x + w / 2, rowY, color);
+        }
+        return y + panelH + 12;
+    }
+
     private int drawMetricsSection(DrawContext ctx, int x, int w, int y,
                                     StatusResponsePayload.MonitorSnapshot snap) {
         var extra = snap.extra();
         List<String[]> rows = new ArrayList<>();
+        List<Integer> colors = new ArrayList<>();
+
         switch (snap.type()) {
             case "farm" -> {
                 if (extra.contains("itemCount")) {
                     rows.add(new String[]{"Item Count", String.valueOf(extra.getInt("itemCount"))});
+                    colors.add(WatchdogUi.TEXT_PRIMARY);
                     rows.add(new String[]{"Stalled Checks", String.valueOf(extra.getInt("stalledChecks"))});
+                    colors.add(WatchdogUi.TEXT_PRIMARY);
+                }
+                if (extra.getBoolean("unexpectedItems")) {
+                    rows.add(new String[]{"Unexpected Items", "YES"});
+                    colors.add(WatchdogUi.ALERT);
                 }
             }
             case "storage" -> {
                 if (extra.contains("fill")) {
                     rows.add(new String[]{"Fill",
                             String.format("%.1f%%", extra.getFloat("fill") * 100f)});
+                    colors.add(WatchdogUi.TEXT_PRIMARY);
+                }
+                if (extra.getBoolean("unexpectedItems")) {
+                    rows.add(new String[]{"Unexpected Items", "YES"});
+                    colors.add(WatchdogUi.ALERT);
                 }
             }
             case "production" -> {
                 if (extra.contains("rate")) {
                     rows.add(new String[]{"Items / hour",
                             String.format("%.1f", extra.getDouble("rate"))});
+                    colors.add(WatchdogUi.TEXT_PRIMARY);
                 }
             }
             case "activity" -> {
                 if (extra.contains("hasInput")) {
                     rows.add(new String[]{"Has Input", extra.getBoolean("hasInput") ? "Yes" : "No"});
+                    colors.add(WatchdogUi.TEXT_PRIMARY);
                     rows.add(new String[]{"Has Fuel", extra.getBoolean("hasFuel") ? "Yes" : "No"});
+                    colors.add(WatchdogUi.TEXT_PRIMARY);
                     rows.add(new String[]{"Lit", extra.getBoolean("isLit") ? "Yes" : "No"});
+                    colors.add(WatchdogUi.TEXT_PRIMARY);
                 }
             }
         }
+
         if (rows.isEmpty()) {
             WatchdogUi.sectionHeader(ctx, this.textRenderer, x + 16, y, "Metrics");
             y += 14;
@@ -168,7 +209,10 @@ public class MonitorScreen extends Screen {
                     x + 16, y + 12, WatchdogUi.TEXT_MUTED);
             return y + 32;
         }
-        return drawSection(ctx, x, w, y, "Metrics", rows.toArray(new String[0][]));
+
+        int[] colorArr = colors.stream().mapToInt(Integer::intValue).toArray();
+        return drawSectionColored(ctx, x, w, y, "Metrics",
+                rows.toArray(new String[0][]), colorArr);
     }
 
     private int drawRegionMetrics(DrawContext ctx, int x, int w, int y,
@@ -195,25 +239,38 @@ public class MonitorScreen extends Screen {
                 "Block Breakdown (" + entries.size() + " types)");
         y += 14;
 
-        int remaining = (this.height - FOOTER_HEIGHT - 12 - y) / 16;
-        int show = Math.min(Math.min(entries.size(), 14), Math.max(0, remaining));
-        if (show == 0) return y;
-        int panelH = show * 16 + 8;
+        int rowH = 20;
+        int available = (this.height - FOOTER_HEIGHT - 8 - y);
+        int maxRows = Math.max(0, available / rowH - 1);
+        int show = Math.min(entries.size(), maxRows);
+        if (show <= 0) return y;
+
+        int panelH = show * rowH + 8;
         WatchdogUi.panel(ctx, x, y, w, panelH);
 
+        ctx.enableScissor(x, y, x + w, y + panelH);
         for (int i = 0; i < show; i++) {
             var e = entries.get(i);
-            int rowY = y + 4 + i * 16;
+            int rowY = y + 4 + i * rowH;
+
+            ItemStack iconStack = getItemStack(e.getKey());
+            if (!iconStack.isEmpty()) {
+                ctx.drawItem(iconStack, x + 16, rowY + 2);
+            }
+
             String name = e.getKey().replace("minecraft:", "");
             ctx.drawTextWithShadow(this.textRenderer,
-                    Text.literal(name), x + 16, rowY, WatchdogUi.TEXT_PRIMARY);
+                    Text.literal(name), x + 38, rowY + 7, WatchdogUi.TEXT_PRIMARY);
+
             String countStr = String.valueOf(e.getValue());
             int countW = this.textRenderer.getWidth(countStr);
             ctx.drawTextWithShadow(this.textRenderer,
                     Text.literal(countStr),
-                    x + w - 16 - countW, rowY, WatchdogUi.TEXT_ACCENT);
+                    x + w - 16 - countW, rowY + 7, WatchdogUi.TEXT_ACCENT);
         }
-        y += panelH + 12;
+        ctx.disableScissor();
+
+        y += panelH + 8;
         if (entries.size() > show) {
             ctx.drawTextWithShadow(this.textRenderer,
                     Text.literal("… and " + (entries.size() - show) + " more types"),
@@ -221,6 +278,15 @@ public class MonitorScreen extends Screen {
             y += 12;
         }
         return y;
+    }
+
+    private ItemStack getItemStack(String blockId) {
+        Identifier id = Identifier.tryParse(blockId);
+        if (id == null) return ItemStack.EMPTY;
+        Block block = Registries.BLOCK.get(id);
+        Item item = block.asItem();
+        if (item == Items.AIR) return ItemStack.EMPTY;
+        return new ItemStack(item);
     }
 
     @Override

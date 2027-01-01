@@ -5,6 +5,7 @@ import com.noobplayz.automationwatchdog.core.MonitorRegistry;
 import com.noobplayz.automationwatchdog.core.MonitorStatus;
 import com.noobplayz.automationwatchdog.core.WatchdogManager;
 import com.noobplayz.automationwatchdog.data.ConfigManager;
+import com.noobplayz.automationwatchdog.data.InventoryScanner;
 import com.noobplayz.automationwatchdog.data.ProductionHistory;
 import com.noobplayz.automationwatchdog.monitors.Monitor;
 import com.noobplayz.automationwatchdog.selection.SelectionData;
@@ -81,6 +82,15 @@ public final class WatchdogCommand {
                                         .executes(WatchdogCommand::showFilter)
                                         .then(CommandManager.argument("item", StringArgumentType.word())
                                                 .executes(WatchdogCommand::setFilter)))))
+                .then(CommandManager.literal("assign")
+                        .then(CommandManager.argument("type", StringArgumentType.word())
+                                .suggests(TYPE_SUGGESTIONS)
+                                .then(CommandManager.argument("pos", BlockPosArgumentType.blockPos())
+                                        .then(CommandManager.argument("item", StringArgumentType.word())
+                                                .executes(WatchdogCommand::assign)))))
+                .then(CommandManager.literal("inspect")
+                        .then(CommandManager.argument("pos", BlockPosArgumentType.blockPos())
+                                .executes(WatchdogCommand::inspect)))
                 .then(CommandManager.literal("scan")
                         .then(CommandManager.argument("name", StringArgumentType.word())
                                 .executes(ctx -> scan(ctx, false))
@@ -109,6 +119,7 @@ public final class WatchdogCommand {
         return src.getPlayer() != null ? src.getPlayer().getUuidAsString() : "";
     }
 
+    // ===== ADD REGION =====
     private static int addRegion(CommandContext<ServerCommandSource> ctx, String label)
             throws CommandSyntaxException {
         ServerCommandSource src = ctx.getSource();
@@ -145,6 +156,7 @@ public final class WatchdogCommand {
         return 1;
     }
 
+    // ===== SCAN =====
     private static int scan(CommandContext<ServerCommandSource> ctx, boolean register)
             throws CommandSyntaxException {
         ServerCommandSource src = ctx.getSource();
@@ -238,6 +250,7 @@ public final class WatchdogCommand {
         return 1;
     }
 
+    // ===== POS1 / POS2 =====
     private static int pos1(CommandContext<ServerCommandSource> ctx) { return setPos(ctx, true); }
     private static int pos2(CommandContext<ServerCommandSource> ctx) { return setPos(ctx, false); }
 
@@ -274,6 +287,73 @@ public final class WatchdogCommand {
         return 1;
     }
 
+    // ===== INSPECT =====
+    private static int inspect(CommandContext<ServerCommandSource> ctx)
+            throws CommandSyntaxException {
+        ServerCommandSource src = ctx.getSource();
+        BlockPos pos = BlockPosArgumentType.getBlockPos(ctx, "pos");
+        BlockEntity be = src.getWorld().getBlockEntity(pos);
+        if (!(be instanceof Inventory inv)) {
+            src.sendError(Text.literal("§c[WatchDog] §rNo container at " + pos.toShortString()));
+            return 0;
+        }
+        var breakdown = InventoryScanner.getItemBreakdown(inv);
+        if (breakdown.isEmpty()) {
+            src.sendFeedback(() -> Text.literal(
+                    "§e[WatchDog] §rContainer at §b" + pos.toShortString() +
+                    "§r is empty."), false);
+            return 1;
+        }
+        src.sendFeedback(() -> Text.literal(
+                "§a[WatchDog] §rContents of §b" + pos.toShortString() + "§r:"), false);
+        breakdown.entrySet().stream()
+                .sorted((a, b) -> b.getValue().compareTo(a.getValue()))
+                .forEach(e -> {
+                    String name = e.getKey().replace("minecraft:", "");
+                    src.sendFeedback(() -> Text.literal(
+                            "§7 - §b" + name + "§r × §e" + e.getValue()), false);
+                });
+        return 1;
+    }
+
+    // ===== ASSIGN =====
+    private static int assign(CommandContext<ServerCommandSource> ctx)
+            throws CommandSyntaxException {
+        ServerCommandSource src = ctx.getSource();
+        String type = StringArgumentType.getString(ctx, "type").toLowerCase();
+        BlockPos pos = BlockPosArgumentType.getBlockPos(ctx, "pos");
+        String item = StringArgumentType.getString(ctx, "item").toLowerCase();
+
+        var tc = findTarget(type, pos);
+        if (tc == null) {
+            src.sendError(Text.literal(
+                    "§c[WatchDog] §rNo target at " + pos.toShortString() +
+                    " with type '" + type + "'. Use §e/watchdog list§r."));
+            return 0;
+        }
+        if (tc.filterItems == null) tc.filterItems = new ArrayList<>();
+
+        if (item.equals("clear") || item.equals("none")) {
+            tc.filterItems.clear();
+            ConfigManager.save();
+            WatchdogManager.reloadMonitors();
+            src.sendFeedback(() -> Text.literal(
+                    "§a[WatchDog] §rAssignment cleared."), true);
+            return 1;
+        }
+
+        String full = item.contains(":") ? item : "minecraft:" + item;
+        tc.filterItems.clear();
+        tc.filterItems.add(full);
+        ConfigManager.save();
+        WatchdogManager.reloadMonitors();
+        src.sendFeedback(() -> Text.literal(
+                "§a[WatchDog] §rExpected item set to §b" + full +
+                "§r. Warns if any other item is present."), true);
+        return 1;
+    }
+
+    // ===== HELP =====
     private static int help(CommandContext<ServerCommandSource> ctx) {
         ServerCommandSource src = ctx.getSource();
         src.sendFeedback(() -> Text.literal("§a[WatchDog] §rCommands:"), false);
@@ -282,14 +362,17 @@ public final class WatchdogCommand {
         src.sendFeedback(() -> Text.literal("§e/watchdog add <type> <x> <y> <z> [label]§r — point target"), false);
         src.sendFeedback(() -> Text.literal("§e/watchdog scan <region>§r — list containers in region"), false);
         src.sendFeedback(() -> Text.literal("§e/watchdog scan <region> register§r — auto-add as storage"), false);
-        src.sendFeedback(() -> Text.literal("§e/watchdog filter <type> <x> <y> <z> <item>§r — set item filter"), false);
-        src.sendFeedback(() -> Text.literal("§e/watchdog remove <type> <x> <y> <z>§r — remove target"), false);
-        src.sendFeedback(() -> Text.literal("§e/watchdog list§r | §estatus§r | §eclear§r"), false);
-        src.sendFeedback(() -> Text.literal("§6Wooden Axe§r: §7sneak+left = pos1, sneak+right = pos2"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog assign <type> <pos> <item>§r — set expected item"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog inspect <pos>§r — show container contents"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog filter <type> <pos> <item>§r — alias for assign"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog remove <type> <pos>§r — remove target"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog list§r | §estatus§r | §eclear§r | §ehelp"), false);
+        src.sendFeedback(() -> Text.literal("§6Any Axe§r: §7sneak+left = pos1, sneak+right = pos2"), false);
         src.sendFeedback(() -> Text.literal("§6Watchdog Scanner§r: §7left = pos1, right = pos2"), false);
         return 1;
     }
 
+    // ===== ADD (point target) =====
     private static int add(CommandContext<ServerCommandSource> ctx, String label)
             throws CommandSyntaxException {
         ServerCommandSource src = ctx.getSource();
@@ -329,6 +412,7 @@ public final class WatchdogCommand {
         return 1;
     }
 
+    // ===== REMOVE =====
     private static int remove(CommandContext<ServerCommandSource> ctx) throws CommandSyntaxException {
         ServerCommandSource src = ctx.getSource();
         String type = StringArgumentType.getString(ctx, "type").toLowerCase();
@@ -348,6 +432,7 @@ public final class WatchdogCommand {
         return 1;
     }
 
+    // ===== FILTER (alias for assign) =====
     private static int showFilter(CommandContext<ServerCommandSource> ctx) throws CommandSyntaxException {
         ServerCommandSource src = ctx.getSource();
         String type = StringArgumentType.getString(ctx, "type").toLowerCase();
@@ -365,33 +450,11 @@ public final class WatchdogCommand {
     }
 
     private static int setFilter(CommandContext<ServerCommandSource> ctx) throws CommandSyntaxException {
-        ServerCommandSource src = ctx.getSource();
-        String type = StringArgumentType.getString(ctx, "type").toLowerCase();
-        BlockPos pos = BlockPosArgumentType.getBlockPos(ctx, "pos");
-        String item = StringArgumentType.getString(ctx, "item").toLowerCase();
-        var tc = findTarget(type, pos);
-        if (tc == null) {
-            src.sendError(Text.translatable("command.automation-watchdog.not_found"));
-            return 0;
-        }
-        if (tc.filterItems == null) tc.filterItems = new ArrayList<>();
-        if (item.equals("clear") || item.equals("none")) {
-            tc.filterItems.clear();
-            ConfigManager.save();
-            WatchdogManager.reloadMonitors();
-            src.sendFeedback(() -> Text.literal(
-                    "§a[WatchDog] §rFilter cleared — counting all items."), true);
-            return 1;
-        }
-        String full = item.contains(":") ? item : "minecraft:" + item;
-        if (!tc.filterItems.contains(full)) tc.filterItems.add(full);
-        ConfigManager.save();
-        WatchdogManager.reloadMonitors();
-        src.sendFeedback(() -> Text.literal(
-                "§a[WatchDog] §rFilter set: §b" + String.join(", ", tc.filterItems)), true);
-        return 1;
+        // Reuse assign logic
+        return assign(ctx);
     }
 
+    // ===== LIST =====
     private static int list(CommandContext<ServerCommandSource> ctx) {
         ServerCommandSource src = ctx.getSource();
         var targets = ConfigManager.getConfig().targets;
@@ -426,6 +489,7 @@ public final class WatchdogCommand {
         return 1;
     }
 
+    // ===== STATUS =====
     private static int status(CommandContext<ServerCommandSource> ctx) {
         ServerCommandSource src = ctx.getSource();
         var monitors = MonitorRegistry.getMonitors();
@@ -441,6 +505,7 @@ public final class WatchdogCommand {
         return 1;
     }
 
+    // ===== CLEAR =====
     private static int clear(CommandContext<ServerCommandSource> ctx) {
         ServerCommandSource src = ctx.getSource();
         ConfigManager.getConfig().targets.clear();

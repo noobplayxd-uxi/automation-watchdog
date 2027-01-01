@@ -54,8 +54,10 @@ public final class NetworkHandler {
             if (m instanceof FarmMonitor fm) {
                 extra.putInt("itemCount", fm.getLastItemCount());
                 extra.putInt("stalledChecks", fm.getStalledChecks());
+                extra.putBoolean("unexpectedItems", fm.hasUnexpectedItem());
             } else if (m instanceof StorageMonitor sm) {
                 extra.putFloat("fill", sm.getFillPercentage());
+                extra.putBoolean("unexpectedItems", sm.hasUnexpectedItem());
             } else if (m instanceof ProductionMonitor pm) {
                 extra.putDouble("rate", pm.getItemsPerHour());
             } else if (m instanceof ActivityMonitor am) {
