@@ -3,11 +3,15 @@ package com.noobplayz.automationwatchdog.command;
 import com.noobplayz.automationwatchdog.alerts.AlertManager;
 import com.noobplayz.automationwatchdog.core.MonitorRegistry;
 import com.noobplayz.automationwatchdog.core.MonitorStatus;
+import com.noobplayz.automationwatchdog.core.RegionScanner;
 import com.noobplayz.automationwatchdog.core.WatchdogManager;
+import com.noobplayz.automationwatchdog.core.WatchdogZone;
 import com.noobplayz.automationwatchdog.data.ConfigManager;
 import com.noobplayz.automationwatchdog.data.InventoryScanner;
 import com.noobplayz.automationwatchdog.data.ProductionHistory;
+import com.noobplayz.automationwatchdog.data.ZoneStore;
 import com.noobplayz.automationwatchdog.monitors.Monitor;
+import com.noobplayz.automationwatchdog.net.ZoneNetworkHandler;
 import com.noobplayz.automationwatchdog.selection.SelectionData;
 import com.noobplayz.automationwatchdog.selection.SelectionManager;
 import com.mojang.brigadier.CommandDispatcher;
@@ -38,11 +42,13 @@ import net.minecraft.world.chunk.ChunkStatus;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.UUID;
 
 public final class WatchdogCommand {
     private static final List<String> TYPES =
             List.of("farm", "storage", "production", "activity", "region");
     private static final int MAX_REGION_VOLUME = 25000;
+    private static final long MAX_ZONE_VOLUME = 1_000_000L;
 
     private static final SuggestionProvider<ServerCommandSource> TYPE_SUGGESTIONS =
             (ctx, builder) -> {
@@ -96,6 +102,18 @@ public final class WatchdogCommand {
                                 .executes(ctx -> scan(ctx, false))
                                 .then(CommandManager.literal("register")
                                         .executes(ctx -> scan(ctx, true)))))
+                .then(CommandManager.literal("zone")
+                        .then(CommandManager.literal("create")
+                                .then(CommandManager.argument("name", StringArgumentType.greedyString())
+                                        .executes(WatchdogCommand::zoneCreate)))
+                        .then(CommandManager.literal("list")
+                                .executes(WatchdogCommand::zoneList))
+                        .then(CommandManager.literal("delete")
+                                .then(CommandManager.argument("name", StringArgumentType.greedyString())
+                                        .executes(WatchdogCommand::zoneDelete)))
+                        .then(CommandManager.literal("rescan")
+                                .then(CommandManager.argument("name", StringArgumentType.greedyString())
+                                        .executes(WatchdogCommand::zoneRescan))))
                 .then(CommandManager.literal("pos1").executes(WatchdogCommand::pos1))
                 .then(CommandManager.literal("pos2").executes(WatchdogCommand::pos2))
                 .then(CommandManager.literal("help").executes(WatchdogCommand::help))
@@ -111,6 +129,14 @@ public final class WatchdogCommand {
                 .findFirst().orElse(null);
     }
 
+    private static WatchdogZone findZoneByName(net.minecraft.server.MinecraftServer server, String name) {
+        ZoneStore store = ZoneStore.get(server);
+        for (WatchdogZone z : store.zones.values()) {
+            if (z.name.equalsIgnoreCase(name)) return z;
+        }
+        return null;
+    }
+
     private static String ownerName(ServerCommandSource src) {
         return src.getPlayer() != null ? src.getPlayer().getName().getString() : "";
     }
@@ -119,7 +145,127 @@ public final class WatchdogCommand {
         return src.getPlayer() != null ? src.getPlayer().getUuidAsString() : "";
     }
 
-    // ===== ADD REGION =====
+    // ===== ZONE CREATE =====
+    private static int zoneCreate(CommandContext<ServerCommandSource> ctx)
+            throws CommandSyntaxException {
+        ServerCommandSource src = ctx.getSource();
+        ServerPlayerEntity player = src.getPlayer();
+        if (player == null) {
+            src.sendError(Text.literal("§c[WatchDog] §rPlayer-only command."));
+            return 0;
+        }
+        SelectionData sel = SelectionManager.get(player.getUuid());
+        if (!sel.isComplete()) {
+            src.sendError(Text.literal(
+                    "§c[WatchDog] §rNo selection. Use §e/watchdog pos1§r and §e/watchdog pos2§r first."));
+            return 0;
+        }
+        long volume = sel.volume();
+        if (volume > MAX_ZONE_VOLUME) {
+            src.sendError(Text.literal(
+                    "§c[WatchDog] §rZone too large: §e" + volume +
+                    "§r blocks (max §e" + MAX_ZONE_VOLUME + "§r)."));
+            return 0;
+        }
+
+        String name = StringArgumentType.getString(ctx, "name");
+        if (findZoneByName(src.getServer(), name) != null) {
+            src.sendError(Text.literal("§c[WatchDog] §rZone '" + name + "' already exists."));
+            return 0;
+        }
+
+        WatchdogZone zone = new WatchdogZone();
+        zone.id = UUID.randomUUID().toString();
+        zone.name = name;
+        zone.dimension = src.getWorld().getRegistryKey();
+        zone.pos1 = sel.min();
+        zone.pos2 = sel.max();
+        zone.owner = player.getUuidAsString();
+        zone.ownerName = player.getName().getString();
+
+        ZoneStore store = ZoneStore.get(src.getServer());
+        store.zones.put(zone.id, zone);
+        store.markDirty();
+
+        RegionScanner.schedule(zone, src.getWorld());
+        ZoneNetworkHandler.sendZoneData(src.getServer(), player);
+
+        final long volFinal = volume;
+        src.sendFeedback(() -> Text.literal(
+                "§a[WatchDog] §rZone '§b" + name + "§r' created. Scanning §e" +
+                volFinal + "§r blocks (batched)..."), true);
+        src.sendFeedback(() -> Text.literal(
+                "§7Press §eF9§7 to open the zone GUI."), false);
+        return 1;
+    }
+
+    // ===== ZONE LIST =====
+    private static int zoneList(CommandContext<ServerCommandSource> ctx) {
+        ServerCommandSource src = ctx.getSource();
+        ZoneStore store = ZoneStore.get(src.getServer());
+        if (store.zones.isEmpty()) {
+            src.sendFeedback(() -> Text.literal("§7No zones configured."), false);
+            return 0;
+        }
+        src.sendFeedback(() ->
+                Text.literal("§a[WatchDog] §rZones (" + store.zones.size() + "):"), false);
+        for (WatchdogZone z : store.zones.values()) {
+            String line = "§7 - §b" + z.name + "§r @ " + z.pos1.toShortString()
+                    + " → " + z.pos2.toShortString()
+                    + " §7(containers=" + z.containers.size()
+                    + ", blocks=" + z.blockSummary.size()
+                    + (z.scanning ? ", §eSCANNING" : "") + "§7)";
+            src.sendFeedback(() -> Text.literal(line), false);
+        }
+        return 1;
+    }
+
+    // ===== ZONE DELETE =====
+    private static int zoneDelete(CommandContext<ServerCommandSource> ctx)
+            throws CommandSyntaxException {
+        ServerCommandSource src = ctx.getSource();
+        String name = StringArgumentType.getString(ctx, "name");
+        ZoneStore store = ZoneStore.get(src.getServer());
+        WatchdogZone zone = findZoneByName(src.getServer(), name);
+        if (zone == null) {
+            src.sendError(Text.literal("§c[WatchDog] §rZone '" + name + "' not found."));
+            return 0;
+        }
+        store.zones.remove(zone.id);
+        store.markDirty();
+        if (src.getPlayer() != null) {
+            ZoneNetworkHandler.sendZoneData(src.getServer(), src.getPlayer());
+        }
+        src.sendFeedback(() -> Text.literal(
+                "§a[WatchDog] §rZone '§b" + name + "§r' deleted."), true);
+        return 1;
+    }
+
+    // ===== ZONE RESCAN =====
+    private static int zoneRescan(CommandContext<ServerCommandSource> ctx)
+            throws CommandSyntaxException {
+        ServerCommandSource src = ctx.getSource();
+        String name = StringArgumentType.getString(ctx, "name");
+        WatchdogZone zone = findZoneByName(src.getServer(), name);
+        if (zone == null) {
+            src.sendError(Text.literal("§c[WatchDog] §rZone '" + name + "' not found."));
+            return 0;
+        }
+        ServerWorld world = src.getServer().getWorld(zone.dimension);
+        if (world == null) {
+            src.sendError(Text.literal("§c[WatchDog] §rWorld not loaded."));
+            return 0;
+        }
+        RegionScanner.schedule(zone, world);
+        if (src.getPlayer() != null) {
+            ZoneNetworkHandler.sendZoneData(src.getServer(), src.getPlayer());
+        }
+        src.sendFeedback(() -> Text.literal(
+                "§a[WatchDog] §rRescanning zone '§b" + name + "§r'..."), true);
+        return 1;
+    }
+
+    // ===== ADD REGION (legacy) =====
     private static int addRegion(CommandContext<ServerCommandSource> ctx, String label)
             throws CommandSyntaxException {
         ServerCommandSource src = ctx.getSource();
@@ -282,7 +428,7 @@ public final class WatchdogCommand {
                     "§r → §b" + mx.toShortString() +
                     "§r (§e" + data.volume() + "§r blocks)"), false);
             src.sendFeedback(() -> Text.literal(
-                    "§a[WatchDog] §rRegister with §e/watchdog add region <name>"), false);
+                    "§a[WatchDog] §rCreate zone with §e/watchdog zone create <name>"), false);
         }
         return 1;
     }
@@ -358,15 +504,16 @@ public final class WatchdogCommand {
         ServerCommandSource src = ctx.getSource();
         src.sendFeedback(() -> Text.literal("§a[WatchDog] §rCommands:"), false);
         src.sendFeedback(() -> Text.literal("§e/watchdog pos1§r | §epos2§r — raycast set corners"), false);
-        src.sendFeedback(() -> Text.literal("§e/watchdog add region <name>§r — register selection as region"), false);
-        src.sendFeedback(() -> Text.literal("§e/watchdog add <type> <x> <y> <z> [label]§r — point target"), false);
-        src.sendFeedback(() -> Text.literal("§e/watchdog scan <region>§r — list containers in region"), false);
-        src.sendFeedback(() -> Text.literal("§e/watchdog scan <region> register§r — auto-add as storage"), false);
-        src.sendFeedback(() -> Text.literal("§e/watchdog assign <type> <pos> <item>§r — set expected item"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog zone create <name>§r — create persistent zone"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog zone list§r | §edelete§r | §erescan"), false);
+        src.sendFeedback(() -> Text.literal("§7  F9 opens the zone GUI (ghost whitelist, rules)"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog add region <name>§r — legacy region monitor"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog add <type> <pos> [label]§r — point target"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog scan <region> [register]§r — containers in region"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog assign <type> <pos> <item>§r — expected item"), false);
         src.sendFeedback(() -> Text.literal("§e/watchdog inspect <pos>§r — show container contents"), false);
-        src.sendFeedback(() -> Text.literal("§e/watchdog filter <type> <pos> <item>§r — alias for assign"), false);
         src.sendFeedback(() -> Text.literal("§e/watchdog remove <type> <pos>§r — remove target"), false);
-        src.sendFeedback(() -> Text.literal("§e/watchdog list§r | §estatus§r | §eclear§r | §ehelp"), false);
+        src.sendFeedback(() -> Text.literal("§e/watchdog list§r | §estatus§r | §eclear§r"), false);
         src.sendFeedback(() -> Text.literal("§6Any Axe§r: §7sneak+left = pos1, sneak+right = pos2"), false);
         src.sendFeedback(() -> Text.literal("§6Watchdog Scanner§r: §7left = pos1, right = pos2"), false);
         return 1;
@@ -450,7 +597,6 @@ public final class WatchdogCommand {
     }
 
     private static int setFilter(CommandContext<ServerCommandSource> ctx) throws CommandSyntaxException {
-        // Reuse assign logic
         return assign(ctx);
     }
 

@@ -21,5 +21,8 @@ public class WatchdogSelectionTool extends Item {
                     "§e[WatchDog] §rScanner: Left-click = Pos1 | Right-click = Pos2"), false);
         }
         return TypedActionResult.success(user.getStackInHand(hand));
+
+        @Override
+        public 
     }
 }

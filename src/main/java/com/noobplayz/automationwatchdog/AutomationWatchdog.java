@@ -3,6 +3,7 @@ package com.noobplayz.automationwatchdog;
 import com.noobplayz.automationwatchdog.command.WatchdogCommand;
 import com.noobplayz.automationwatchdog.core.WatchdogManager;
 import com.noobplayz.automationwatchdog.net.NetworkHandler;
+import com.noobplayz.automationwatchdog.net.ZoneNetworkHandler;
 import com.noobplayz.automationwatchdog.selection.SelectionData;
 import com.noobplayz.automationwatchdog.selection.SelectionManager;
 import com.noobplayz.automationwatchdog.selection.WatchdogSelectionTool;
@@ -115,6 +116,7 @@ public class AutomationWatchdog implements ModInitializer {
         });
 
         NetworkHandler.registerCommon();
+        ZoneNetworkHandler.registerCommon();   // ← NEW — zone C2S receivers
         WatchdogManager.initialize();
         WatchdogCommand.register();
         LOGGER.info("Automation WatchDog initialized");
@@ -129,11 +131,10 @@ public class AutomationWatchdog implements ModInitializer {
                     "§r → §b" + max.toShortString() +
                     "§r (§e" + data.volume() + "§r blocks)"), false);
             sp.sendMessage(Text.literal(
-                    "§a[WatchDog] §rRegister with §e/watchdog add region <name>"), false);
+                    "§a[WatchDog] §rCreate zone with §e/watchdog zone create <name>"), false);
         }
     }
 
-    /** Auto-scans the selection for containers when both corners are set. */
     private static void autoScanForContainers(ServerPlayerEntity sp, ServerWorld sw) {
         SelectionData data = SelectionManager.get(sp.getUuid());
         if (!data.isComplete()) return;
@@ -168,7 +169,5 @@ public class AutomationWatchdog implements ModInitializer {
             sp.sendMessage(Text.literal(
                     "§7 … and " + (containers.size() - shown) + " more"), false);
         }
-        sp.sendMessage(Text.literal(
-                "§7Run §e/watchdog scan <region> register§r after adding region"), false);
     }
 }

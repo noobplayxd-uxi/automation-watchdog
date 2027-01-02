@@ -3,6 +3,7 @@ package com.noobplayz.automationwatchdog;
 import com.noobplayz.automationwatchdog.client.ClientKeyHandler;
 import com.noobplayz.automationwatchdog.client.SelectionRenderer;
 import com.noobplayz.automationwatchdog.net.NetworkHandler;
+import com.noobplayz.automationwatchdog.net.ZoneNetworkHandler;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.keybinding.v1.KeyBindingHelper;
 import net.minecraft.client.option.KeyBinding;
@@ -22,6 +23,7 @@ public class AutomationWatchdogClient implements ClientModInitializer {
         ));
 
         NetworkHandler.registerClient();
+        ZoneNetworkHandler.registerClient();
         ClientKeyHandler.register();
         SelectionRenderer.register();
     }
